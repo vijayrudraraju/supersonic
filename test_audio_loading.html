@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SuperSonic HTTP Audio Loading Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+            background: #1a1a1a;
+            color: #fff;
+        }
+        .container {
+            background: #2a2a2a;
+            padding: 20px;
+            border-radius: 8px;
+            margin: 20px 0;
+        }
+        button {
+            background: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            margin: 5px;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        button:hover {
+            background: #45a049;
+        }
+        button:disabled {
+            background: #666;
+            cursor: not-allowed;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            background: #333;
+        }
+        .success { background: #2d5a2d; }
+        .error { background: #5a2d2d; }
+        .info { background: #2d4a5a; }
+        textarea {
+            width: 100%;
+            height: 100px;
+            background: #333;
+            color: #fff;
+            border: 1px solid #555;
+            padding: 10px;
+            border-radius: 4px;
+            font-family: monospace;
+        }
+        .log {
+            background: #1a1a1a;
+            padding: 10px;
+            border-radius: 4px;
+            font-family: monospace;
+            font-size: 12px;
+            max-height: 200px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body>
+    <h1>SuperSonic HTTP Audio Loading Test</h1>
+    
+    <div class="container">
+        <h2>1. Initialize SuperSonic</h2>
+        <button id="initBtn">Initialize SuperSonic</button>
+        <div id="initStatus" class="status">Not initialized</div>
+    </div>
+
+    <div class="container">
+        <h2>2. Load Sample from HTTP</h2>
+        <p>Enter a URL to an audio file (WAV, MP3, etc.):</p>
+        <input type="text" id="audioUrl" placeholder="https://example.com/sample.wav" style="width: 100%; padding: 8px; margin: 5px 0; background: #333; color: #fff; border: 1px solid #555; border-radius: 4px;">
+        <br>
+        <button id="loadBtn" disabled>Load Sample</button>
+        <div id="loadStatus" class="status">Ready to load</div>
+    </div>
+
+    <div class="container">
+        <h2>3. Load SynthDefs (Required for Audio)</h2>
+        <p>First, load the Sonic Pi synth definitions:</p>
+        <button id="loadSynthDefsBtn" disabled>Send Sonic Pi SynthDefs</button>
+        <div id="synthDefsStatus" class="status">Initialize SuperSonic first</div>
+    </div>
+
+    <div class="container">
+        <h2>4. Play Sample</h2>
+        <p>After loading synthdefs, you can play the sample using OSC commands:</p>
+        <textarea id="oscCommands" placeholder="Enter OSC commands here, e.g.:
+/s_new sonic-pi-beep -1 0 0
+/b_alloc 0 44100 1
+/b_setn 0 0 1000 0.1 0.2 0.3 ..."></textarea>
+        <br>
+        <button id="sendBtn" disabled>Send OSC Commands</button>
+        <div id="sendStatus" class="status">Load synthdefs first</div>
+    </div>
+
+    <div class="container">
+        <h2>4. Debug Log</h2>
+        <div id="debugLog" class="log">Waiting for initialization...</div>
+        <button onclick="clearLog()">Clear Log</button>
+    </div>
+
+    <script type="module">
+        import { SuperSonic } from '/dist/supersonic.js';
+
+        let sonic = null;
+        let audioBuffer = null;
+        let bufferNum = 0;
+
+        const initBtn = document.getElementById('initBtn');
+        const loadBtn = document.getElementById('loadBtn');
+        const loadSynthDefsBtn = document.getElementById('loadSynthDefsBtn');
+        const sendBtn = document.getElementById('sendBtn');
+        const initStatus = document.getElementById('initStatus');
+        const loadStatus = document.getElementById('loadStatus');
+        const synthDefsStatus = document.getElementById('synthDefsStatus');
+        const sendStatus = document.getElementById('sendStatus');
+        const audioUrl = document.getElementById('audioUrl');
+        const oscCommands = document.getElementById('oscCommands');
+        const debugLog = document.getElementById('debugLog');
+
+        function log(message, type = 'info') {
+            const timestamp = new Date().toLocaleTimeString();
+            const logEntry = `[${timestamp}] ${message}\n`;
+            debugLog.textContent += logEntry;
+            debugLog.scrollTop = debugLog.scrollHeight;
+            console.log(message);
+        }
+
+        function clearLog() {
+            debugLog.textContent = '';
+        }
+
+        function updateStatus(element, message, type = 'info') {
+            element.textContent = message;
+            element.className = `status ${type}`;
+        }
+
+        // Initialize SuperSonic
+        initBtn.addEventListener('click', async () => {
+            try {
+                updateStatus(initStatus, 'Initializing...', 'info');
+                log('Initializing SuperSonic...');
+                
+                sonic = new SuperSonic();
+                
+                // Set up event handlers
+                sonic.onInitialized = () => {
+                    updateStatus(initStatus, 'Initialized successfully!', 'success');
+                    loadBtn.disabled = false;
+                    loadSynthDefsBtn.disabled = false;
+                    log('SuperSonic initialized successfully');
+                };
+                
+                sonic.onError = (error) => {
+                    updateStatus(initStatus, `Error: ${error}`, 'error');
+                    log(`SuperSonic error: ${error}`, 'error');
+                };
+                
+                sonic.onMessageReceived = (msg) => {
+                    log(`Received: ${JSON.stringify(msg)}`);
+                };
+                
+                sonic.onMessageSent = (data) => {
+                    log(`Sent OSC message`);
+                };
+
+                await sonic.init();
+                
+            } catch (error) {
+                updateStatus(initStatus, `Failed: ${error.message}`, 'error');
+                log(`Initialization failed: ${error.message}`, 'error');
+            }
+        });
+
+        // Load sample from HTTP
+        loadBtn.addEventListener('click', async () => {
+            const url = audioUrl.value.trim();
+            if (!url) {
+                updateStatus(loadStatus, 'Please enter a URL', 'error');
+                return;
+            }
+
+            try {
+                updateStatus(loadStatus, 'Loading sample...', 'info');
+                log(`Fetching audio from: ${url}`);
+                
+                // Fetch the audio file
+                const response = await fetch(url);
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+                }
+                
+                const arrayBuffer = await response.arrayBuffer();
+                log(`Downloaded ${arrayBuffer.byteLength} bytes`);
+                
+                // Decode audio data
+                const audioContext = new AudioContext();
+                audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+                log(`Decoded audio: ${audioBuffer.length} samples, ${audioBuffer.sampleRate}Hz, ${audioBuffer.numberOfChannels} channels`);
+                
+                // Allocate buffer in SuperSonic
+                sonic.send('/b_alloc', bufferNum, audioBuffer.length, audioBuffer.numberOfChannels);
+                log(`Allocated buffer ${bufferNum} with ${audioBuffer.length} samples`);
+                
+                // Write audio data in chunks
+                const samples = audioBuffer.getChannelData(0);
+                const chunkSize = 1000;
+                let chunksSent = 0;
+                
+                for (let i = 0; i < samples.length; i += chunkSize) {
+                    const chunk = samples.slice(i, i + chunkSize);
+                    sonic.send('/b_setn', bufferNum, i, chunk.length, ...chunk);
+                    chunksSent++;
+                    
+                    if (chunksSent % 10 === 0) {
+                        log(`Sent ${chunksSent} chunks (${i}/${samples.length} samples)`);
+                    }
+                }
+                
+                updateStatus(loadStatus, `Sample loaded! Buffer ${bufferNum} ready`, 'success');
+                sendBtn.disabled = false;
+                log(`Sample loading complete! Buffer ${bufferNum} is ready for playback`);
+                
+                // Set up example OSC commands
+                oscCommands.value = `# Test audio output first (this should make sound):
+/s_new sonic-pi-beep -1 0 0 freq 440 amp 0.5
+
+# Check buffer info
+/b_query ${bufferNum}
+
+# Note: To actually play the loaded sample, you'd need a SynthDef with PlayBuf
+# The current SuperSonic build doesn't include sample playback synths by default
+# But you can test that the sample was loaded by checking buffer info above`;
+                
+            } catch (error) {
+                updateStatus(loadStatus, `Failed: ${error.message}`, 'error');
+                log(`Sample loading failed: ${error.message}`, 'error');
+            }
+        });
+
+        // Function to create and load a simple sample player SynthDef
+        async function loadSamplePlayerSynthDef() {
+            log('Note: Sample player SynthDef needs to be compiled separately');
+            log('To play samples, you need a SynthDef with PlayBuf UGen');
+            log('This would typically be compiled using SuperCollider desktop app');
+            log('For now, the sample data is loaded into buffer and can be accessed by custom SynthDefs');
+        }
+
+        // Load Sonic Pi SynthDefs
+        loadSynthDefsBtn.addEventListener('click', async () => {
+            try {
+                updateStatus(synthDefsStatus, 'Loading SynthDefs...', 'info');
+                log('Loading Sonic Pi SynthDefs...');
+                
+                // Import the synthdefs module
+                const { getSynthDef, listSynthDefs } = await import('/dist/etc/synthdefs.js');
+                
+                const synthDefNames = listSynthDefs();
+                log(`Found ${synthDefNames.length} SynthDefs: ${synthDefNames.join(', ')}`);
+                
+                // Load each SynthDef
+                for (const name of synthDefNames) {
+                    const synthDefData = getSynthDef(name);
+                    if (synthDefData) {
+                        sonic.send('/d_recv', synthDefData);
+                        log(`Loaded SynthDef: ${name}`);
+                    }
+                }
+                
+                // Create and load a simple sample player SynthDef
+                await loadSamplePlayerSynthDef();
+                
+                updateStatus(synthDefsStatus, 'SynthDefs loaded successfully!', 'success');
+                sendBtn.disabled = false;
+                log('All SynthDefs loaded successfully');
+                
+                // Update OSC commands with working examples
+                oscCommands.value = `# Test audio output (should make sound):
+/s_new sonic-pi-beep -1 0 0 freq 440 amp 0.5
+
+# Check buffer info (after loading sample):
+/b_query ${bufferNum}
+
+# Try different synths:
+/s_new sonic-pi-dsaw -1 0 0 note 60 amp 0.3
+/s_new sonic-pi-tb303 -1 0 0 note 72 amp 0.2
+
+# To play the loaded sample, you need a SynthDef with PlayBuf
+# Example SynthDef code (needs to be compiled separately):
+# SynthDef("sample-player", { |bufnum=0, rate=1, amp=0.5|
+#   var sig = PlayBuf.ar(1, bufnum, rate * BufRateScale.kr(bufnum), doneAction: 2);
+#   Out.ar(0, Pan2.ar(sig * amp, 0));
+# }).add;
+
+# Once compiled and loaded:
+# /s_new sample-player -1 0 0 bufnum ${bufferNum} rate 1 amp 0.5`;
+                
+            } catch (error) {
+                updateStatus(synthDefsStatus, `Failed: ${error.message}`, 'error');
+                log(`SynthDefs loading failed: ${error.message}`, 'error');
+            }
+        });
+
+        // Send OSC commands
+        sendBtn.addEventListener('click', () => {
+            const commands = oscCommands.value.trim();
+            if (!commands) {
+                updateStatus(sendStatus, 'Please enter OSC commands', 'error');
+                return;
+            }
+
+            try {
+                updateStatus(sendStatus, 'Sending commands...', 'info');
+                log(`Sending OSC commands: ${commands}`);
+                
+                // Parse and send commands line by line
+                const lines = commands.split('\n').filter(line => line.trim() && !line.trim().startsWith('#'));
+                
+                for (const line of lines) {
+                    const parts = line.trim().split(/\s+/);
+                    if (parts.length > 0) {
+                        const address = parts[0];
+                        const args = parts.slice(1).map(arg => {
+                            // Try to parse as number, otherwise treat as string
+                            const num = parseFloat(arg);
+                            return isNaN(num) ? arg : num;
+                        });
+                        
+                        sonic.send(address, ...args);
+                        log(`Sent: ${address} ${args.join(' ')}`);
+                    }
+                }
+                
+                updateStatus(sendStatus, 'Commands sent successfully', 'success');
+                
+            } catch (error) {
+                updateStatus(sendStatus, `Failed: ${error.message}`, 'error');
+                log(`Command sending failed: ${error.message}`, 'error');
+            }
+        });
+
+        // Set up example URL - using local WAV file
+        audioUrl.value = 'http://localhost:8002/audio/VOX_SONNA_80_vocal_stack_loud_waves_lead_wet_C%23min.wav';
+        
+        log('Ready! Click "Initialize SuperSonic" to begin.');
+    </script>
+</body>
+</html>
